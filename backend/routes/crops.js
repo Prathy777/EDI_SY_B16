@@ -28,12 +28,27 @@ router.get('/:id', async (req, res) => {
 // Create a new crop listing (typically called after blockchain confirmation)
 router.post('/', async (req, res) => {
     try {
-        const { farmerId, cropType, quantity, pricePerUnit, images, ipfsHash, blockchainListingId } = req.body;
+        const { 
+            farmerId, cropType, quantity, pricePerUnit, images, ipfsHash, 
+            blockchainListingId, qualityGrade, healthScore, diseaseName, 
+            farmerName, location 
+        } = req.body;
 
-        // NOTE: Real implementation should verify event from smart contract here
-
-        const crop = new CropListing({ farmerId, cropType, quantity, pricePerUnit, images, ipfsHash, blockchainListingId });
+        const crop = new CropListing({ 
+            farmerId, cropType, quantity, pricePerUnit, images, ipfsHash, 
+            blockchainListingId, qualityGrade, healthScore, diseaseName, 
+            farmerName, location 
+        });
         await crop.save();
+
+        const io = req.app.get('socketio');
+        if (io) {
+            io.emit('notification', {
+                type: 'CROP_LISTED',
+                message: `New listing: ${cropType} (${quantity} kg) listed by farmer ${farmerName || 'Unknown'}`,
+                crop
+            });
+        }
 
         res.status(201).json(crop);
     } catch (error) {

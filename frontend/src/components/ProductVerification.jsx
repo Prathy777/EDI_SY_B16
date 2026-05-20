@@ -1,37 +1,74 @@
 import React, { useState } from 'react';
-import { Search, ShieldCheck, History, Info, FileText, ExternalLink, Box, Database, Loader2 } from 'lucide-react';
+import { Search, ShieldCheck, History, Info, FileText, ExternalLink, Box, Database, Loader2, User, Leaf } from 'lucide-react';
+import { getContract } from '../utils/web3';
 
 const ProductVerification = () => {
     const [listingId, setListingId] = useState('');
     const [isVerifying, setIsVerifying] = useState(false);
     const [verificationData, setVerificationData] = useState(null);
+    const [errorMsg, setErrorMsg] = useState('');
 
-    const handleVerify = (e) => {
+    const handleVerify = async (e) => {
         e.preventDefault();
-        if (!listingId) return;
+        if (!listingId.trim()) return;
 
         setIsVerifying(true);
-        // Mock blockchain & backend fetch
-        setTimeout(() => {
+        setErrorMsg('');
+        setVerificationData(null);
+
+        try {
+            // 1. Fetch listing details from backend matching DB ID or blockchain ID
+            const response = await fetch('http://localhost:5001/api/crops');
+            if (!response.ok) throw new Error("Could not contact AgroChain trust service.");
+            const crops = await response.json();
+            
+            const crop = crops.find(c => 
+                c._id === listingId || 
+                (c.blockchainListingId && c.blockchainListingId.toString() === listingId)
+            );
+
+            if (!crop) {
+                throw new Error("No registered crop listing found matching that ID.");
+            }
+
+            // 2. Query Smart Contract for live transaction trace
+            let onChainActive = false;
+            let farmerAddressOnChain = '';
+            try {
+                const contract = await getContract();
+                const contractListing = await contract.listings(crop.blockchainListingId);
+                onChainActive = contractListing.active;
+                farmerAddressOnChain = contractListing.farmer;
+            } catch (ethError) {
+                console.warn("Could not load smart contract details", ethError);
+            }
+
             setVerificationData({
-                listingId: listingId,
-                cropType: 'Golden Durum Wheat',
-                harvestDate: '2026-02-15',
-                origin: 'Punjab, India',
-                farmer: '0x3c44...7d8e',
-                qualityCert: 'AI-QC-9844-XZ',
-                healthScore: 96.5,
-                grade: 'A+',
-                blockchainHash: '0x8b2f9f846040516108b2919061230456',
-                ipfsHash: 'QmXoyp...3n8j',
-                status: 'Delivered to Escrow'
+                listingId: crop._id,
+                blockchainListingId: crop.blockchainListingId,
+                cropType: crop.cropType,
+                harvestDate: crop.createdAt ? crop.createdAt.split('T')[0] : new Date().toLocaleDateString(),
+                origin: crop.location || 'Distributed',
+                farmer: farmerAddressOnChain || crop.farmerId?.walletAddress || '0x...',
+                farmerName: crop.farmerName || crop.farmerId?.name || 'Farmer',
+                qualityGrade: crop.qualityGrade || 'A',
+                healthScore: crop.healthScore || 90,
+                diseaseName: crop.diseaseName || 'None Detected',
+                ipfsHash: crop.ipfsHash || 'N/A',
+                ipfsUrl: crop.ipfsHash ? `http://localhost:5001/ipfs_mock/${crop.ipfsHash}` : '#',
+                onChainActive
             });
+
+        } catch (error) {
+            console.error("Verification failed:", error);
+            setErrorMsg(error.message || "Failed to audit batch token.");
+        } finally {
             setIsVerifying(false);
-        }, 1500);
+        }
     };
 
     return (
-        <div className="max-w-5xl mx-auto p-6 space-y-12">
+        <div className="max-w-5xl mx-auto p-6 space-y-12 animate-in fade-in duration-500">
             {/* Hero Section */}
             <div className="text-center space-y-4 py-8 bg-gradient-to-br from-green-900 to-slate-900 rounded-[3rem] text-white overflow-hidden relative shadow-2xl">
                 <div className="absolute top-0 right-0 p-8 opacity-10">
@@ -48,8 +85,8 @@ const ProductVerification = () => {
                                 type="text"
                                 value={listingId}
                                 onChange={(e) => setListingId(e.target.value)}
-                                placeholder="Enter Listing ID or Batch Token..."
-                                className="w-full pl-12 pr-4 py-5 bg-white text-slate-900 rounded-2xl shadow-xl outline-none focus:ring-4 focus:ring-green-500/30 transition-all font-black"
+                                placeholder="Enter Listing ID or Blockchain Lot ID..."
+                                className="w-full pl-12 pr-4 py-5 bg-white text-slate-900 rounded-2xl shadow-xl outline-none focus:ring-4 focus:ring-green-500/30 transition-all font-black text-sm"
                             />
                         </div>
                         <button
@@ -62,6 +99,12 @@ const ProductVerification = () => {
                     </form>
                 </div>
             </div>
+
+            {errorMsg && (
+                <div className="max-w-md mx-auto p-4 bg-red-50 text-red-700 border border-red-100 rounded-2xl text-center font-bold text-sm">
+                    {errorMsg}
+                </div>
+            )}
 
             {verificationData && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-8 animate-in fade-in slide-in-from-bottom-6 duration-700">
@@ -79,30 +122,29 @@ const ProductVerification = () => {
                         <div className="space-y-6">
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-1">
-                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Crop Type</p>
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Crop Category</p>
                                     <p className="text-lg font-black text-slate-900">{verificationData.cropType}</p>
                                 </div>
                                 <div className="space-y-1">
-                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Health Score</p>
-                                    <p className="text-2xl font-black text-green-600">{verificationData.healthScore}%</p>
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">AI Inspection score</p>
+                                    <p className="text-2xl font-black text-green-600">{verificationData.healthScore}% Healthy</p>
                                 </div>
                             </div>
 
                             <div className="grid grid-cols-2 gap-4 border-t border-slate-50 pt-4">
                                 <div className="space-y-1">
-                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Quality Grade</p>
-                                    <p className="text-2xl font-black text-blue-600">{verificationData.grade}</p>
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Inspector Grade</p>
+                                    <p className="text-2xl font-black text-blue-600">Grade {verificationData.qualityGrade}</p>
                                 </div>
                                 <div className="space-y-1">
-                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">ID</p>
-                                    <p className="text-md font-mono font-bold text-slate-500">#{verificationData.listingId}</p>
+                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Disease Classification</p>
+                                    <p className="text-sm font-extrabold text-slate-800">{verificationData.diseaseName}</p>
                                 </div>
                             </div>
 
-                            <div className="pt-4 border-t border-slate-50">
-                                <p className="text-xs text-slate-500 font-medium leading-relaxed italic">
-                                    "This product has been analyzed by AgroChain AI and its quality markers are permanently hash-locked for consumer protection."
-                                </p>
+                            <div className="pt-4 border-t border-slate-50 space-y-1">
+                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Farmer Origin</p>
+                                <p className="text-sm font-bold text-slate-800 flex items-center gap-1"><User size={14} className="text-slate-400" /> {verificationData.farmerName} ({verificationData.origin})</p>
                             </div>
                         </div>
                     </div>
@@ -117,29 +159,38 @@ const ProductVerification = () => {
 
                             <div className="space-y-6 text-sm">
                                 <div className="flex items-center justify-between">
-                                    <span className="text-slate-400 font-bold flex items-center gap-2"><Box size={16} /> Block Hash</span>
-                                    <span className="font-mono text-green-400 text-xs">{verificationData.blockchainHash.substring(0, 16)}...</span>
+                                    <span className="text-slate-400 font-bold flex items-center gap-2"><Box size={16} /> Ledger Index</span>
+                                    <span className="font-mono text-green-400 text-xs">Lot ID #{verificationData.blockchainListingId}</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                    <span className="text-slate-400 font-bold flex items-center gap-2"><Info size={16} /> IPFS Record</span>
-                                    <span className="font-mono text-blue-400 text-xs">{verificationData.ipfsHash}</span>
+                                    <span className="text-slate-400 font-bold flex items-center gap-2"><Leaf size={16} /> Farmer Node</span>
+                                    <span className="font-mono text-slate-300 text-xs">{verificationData.farmer.substring(0, 16)}...</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                    <span className="text-slate-400 font-bold flex items-center gap-2"><History size={16} /> Audit Status</span>
-                                    <span className="px-3 py-1 bg-green-500/20 text-green-400 rounded-full text-[10px] font-black uppercase tracking-widest border border-green-500/30">Verified Active</span>
+                                    <span className="text-slate-400 font-bold flex items-center gap-2"><Info size={16} /> IPFS JSON Hash</span>
+                                    <span className="font-mono text-blue-400 text-xs truncate max-w-[200px]">{verificationData.ipfsHash}</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                    <span className="text-slate-400 font-bold flex items-center gap-2"><History size={16} /> On-chain State</span>
+                                    <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${
+                                        verificationData.onChainActive ? 'bg-green-500/20 text-green-400 border-green-500/30' : 'bg-red-500/20 text-red-400 border-red-500/30'
+                                    }`}>
+                                        {verificationData.onChainActive ? 'Active Listing' : 'Locked/Completed'}
+                                    </span>
                                 </div>
                             </div>
                         </div>
 
                         <div className="flex gap-4">
-                            <button className="flex-1 h-14 bg-white/10 hover:bg-white/20 transition-all rounded-2xl flex items-center justify-center gap-2 font-bold border border-white/5">
+                            <a
+                                href={verificationData.ipfsUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex-1 h-14 bg-white/10 hover:bg-white/20 transition-all rounded-2xl flex items-center justify-center gap-2 font-bold border border-white/5 text-sm"
+                            >
                                 <ExternalLink size={18} />
-                                <span>View on Explorer</span>
-                            </button>
-                            <button className="flex-1 h-14 bg-green-600 hover:bg-green-500 transition-all rounded-2xl flex items-center justify-center gap-2 font-black">
-                                <ShoppingCart size={18} />
-                                <span>Purchase Batch</span>
-                            </button>
+                                <span>Inspect Metadata</span>
+                            </a>
                         </div>
                     </div>
                 </div>

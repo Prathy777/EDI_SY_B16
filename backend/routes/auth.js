@@ -36,4 +36,14 @@ router.post('/login', async (req, res) => {
     }
 });
 
+// Get all users (for statistics/governance)
+router.get('/users', async (req, res) => {
+    try {
+        const users = await User.find({}, 'name role walletAddress createdAt');
+        res.json(users);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 module.exports = router;

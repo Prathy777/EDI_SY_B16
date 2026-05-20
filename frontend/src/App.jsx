@@ -1,16 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
-import { Home, LayoutDashboard, ShoppingCart, ShieldCheck, Leaf, UserCircle, Bug, X, LogOut, AlertTriangle } from 'lucide-react';
+import { Home, LayoutDashboard, ShoppingCart, ShieldCheck, Leaf, UserCircle, Bug, X, LogOut, AlertTriangle, Shield } from 'lucide-react';
 import Marketplace from './components/Marketplace';
 import FarmerDashboard from './components/FarmerDashboard';
 import ProductVerification from './components/ProductVerification';
 import DiseasePrediction from './components/DiseasePrediction';
+import AdminPanel from './components/AdminPanel';
+import { connectWallet, getContract } from './utils/web3';
+import io from 'socket.io-client';
 
 function App() {
   const [user, setUser] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authMode, setAuthMode] = useState('login'); // 'login' or 'register'
   const [authError, setAuthError] = useState('');
+  const [notifications, setNotifications] = useState([]);
 
   // Load session on startup
   useEffect(() => {
@@ -20,10 +24,54 @@ function App() {
     }
   }, []);
 
+  // WebSockets notifications listener
+  useEffect(() => {
+    const socket = io('http://localhost:5001');
+    socket.on('notification', (notif) => {
+      setNotifications(prev => [notif, ...prev].slice(0, 5));
+      setTimeout(() => {
+        setNotifications(prev => prev.filter(n => n !== notif));
+      }, 6000);
+    });
+    return () => socket.disconnect();
+  }, []);
+
   const handleLogout = () => {
     localStorage.removeItem('agrochain_user');
     localStorage.removeItem('agrochain_token');
     setUser(null);
+  };
+
+  const handleMetaMaskConnect = async () => {
+    setAuthError('');
+    try {
+      const address = await connectWallet();
+      // Try login
+      const res = await fetch('http://localhost:5001/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ walletAddress: address })
+      });
+      const data = await res.json();
+      
+      if (res.ok) {
+        localStorage.setItem('agrochain_user', JSON.stringify(data.user));
+        localStorage.setItem('agrochain_token', data.token);
+        setUser(data.user);
+        setShowAuthModal(false);
+      } else {
+        setAuthMode('register');
+        setAuthError('Wallet not registered on database. Please fill in your name and role to register.');
+        setTimeout(() => {
+          const input = document.querySelector('input[name="walletAddress"]');
+          if (input) {
+            input.value = address;
+          }
+        }, 100);
+      }
+    } catch (err) {
+      setAuthError(err.message || 'MetaMask connection failed');
+    }
   };
 
   const handleAuthSubmit = async (e) => {
@@ -32,7 +80,6 @@ function App() {
     const form = e.target;
     const walletAddress = form.walletAddress.value;
 
-    // Quick validation
     if (!walletAddress) {
       setAuthError('Wallet address is required');
       return;
@@ -59,6 +106,27 @@ function App() {
         const name = form.name.value;
         const contact = form.contact.value;
 
+        // Blockchain registration transaction
+        let roleInt = 1; // Farmer
+        if (role === 'Buyer') roleInt = 2;
+        if (role === 'Inspector') roleInt = 3;
+
+        setAuthError('Blockchain Action: Please sign registration in MetaMask...');
+        try {
+          const contract = await getContract(true);
+          const tx = await contract.registerUser(roleInt, name);
+          setAuthError('Waiting for blockchain confirmation...');
+          await tx.wait();
+        } catch (contractErr) {
+          console.error("Blockchain registration error:", contractErr);
+          if (contractErr.message && contractErr.message.includes("Already registered")) {
+            console.log("Already registered on-chain. Proceeding to database sync.");
+          } else {
+            throw new Error(contractErr.reason || contractErr.message || "On-chain registration failed");
+          }
+        }
+
+        setAuthError('Syncing credentials with database...');
         const res = await fetch('http://localhost:5001/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -107,6 +175,12 @@ function App() {
                 <Bug size={18} />
                 <span>Disease AI</span>
               </Link>
+              {user && (
+                <Link to="/admin" className="text-sm font-bold text-slate-600 hover:text-green-600 transition-colors flex items-center gap-2">
+                  <Shield size={18} />
+                  <span>Admin</span>
+                </Link>
+              )}
             </div>
 
             <div className="flex items-center space-x-4">
@@ -168,6 +242,7 @@ function App() {
             <Route path="/dashboard" element={<FarmerDashboard />} />
             <Route path="/verify" element={<ProductVerification />} />
             <Route path="/disease" element={<DiseasePrediction />} />
+            <Route path="/admin" element={<AdminPanel />} />
           </Routes>
         </main>
 
@@ -230,6 +305,18 @@ function App() {
                 )}
 
                 <form onSubmit={handleAuthSubmit} className="space-y-4">
+                  {/* Connect Wallet Helper */}
+                  {window.ethereum && (
+                    <button
+                      type="button"
+                      onClick={handleMetaMaskConnect}
+                      className="w-full mb-2 py-3 bg-green-50 hover:bg-green-100 text-green-700 rounded-xl font-bold flex items-center justify-center gap-2 border border-green-200 transition-all active:scale-[0.98]"
+                    >
+                      <UserCircle size={20} className="text-green-600" />
+                      <span>Connect with MetaMask</span>
+                    </button>
+                  )}
+
                   <div>
                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Wallet Address</label>
                     <input
@@ -290,6 +377,21 @@ function App() {
             </div>
           </div>
         )}
+
+        {/* Toast Notifications */}
+        <div className="fixed bottom-6 right-6 z-[200] space-y-3 max-w-sm w-full pointer-events-none">
+          {notifications.map((notif, index) => (
+            <div key={index} className="pointer-events-auto bg-slate-900/95 backdrop-blur-md text-white border border-slate-800 p-4 rounded-2xl shadow-2xl flex gap-3 items-start animate-in slide-in-from-bottom-5 duration-300">
+              <div className="p-2 bg-green-500/20 text-green-400 rounded-xl shrink-0 mt-0.5 animate-pulse">
+                <Leaf size={16} />
+              </div>
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-green-400">{notif.type.replace('_', ' ')}</p>
+                <p className="text-sm font-medium mt-1 leading-normal text-slate-200">{notif.message}</p>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </Router>
   );
